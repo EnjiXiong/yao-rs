@@ -59,6 +59,78 @@ fn run_pipeline(mode_args: &[&str]) -> String {
 }
 
 #[test]
+fn test_qsim_optimized_overlap_pipeline() {
+    let fixture = format!(
+        "{}/tests/fixtures/qsim/bell_sparse.txt",
+        env!("CARGO_MANIFEST_DIR")
+    );
+
+    let circuit = yao()
+        .args(["fromqsim", &fixture, "--json"])
+        .output()
+        .expect("failed to run fromqsim");
+    assert!(
+        circuit.status.success(),
+        "fromqsim failed: {}",
+        String::from_utf8_lossy(&circuit.stderr)
+    );
+
+    let toeinsum = yao()
+        .args(["toeinsum", "-", "--mode", "overlap", "--json"])
+        .write_stdin(circuit.stdout)
+        .output()
+        .expect("failed to run toeinsum");
+    assert!(
+        toeinsum.status.success(),
+        "toeinsum failed: {}",
+        String::from_utf8_lossy(&toeinsum.stderr)
+    );
+    let toeinsum_json: serde_json::Value = serde_json::from_slice(&toeinsum.stdout).unwrap();
+    assert_eq!(toeinsum_json["format"], "yao-tn-v1");
+    assert_eq!(toeinsum_json["mode"], "overlap");
+    assert_eq!(
+        toeinsum_json["eincode"]["output_indices"],
+        serde_json::json!([])
+    );
+
+    let optimized = yao()
+        .args(["optimize", "-", "--json"])
+        .write_stdin(toeinsum.stdout)
+        .output()
+        .expect("failed to run optimize");
+    assert!(
+        optimized.status.success(),
+        "optimize failed: {}",
+        String::from_utf8_lossy(&optimized.stderr)
+    );
+    let optimized_json: serde_json::Value = serde_json::from_slice(&optimized.stdout).unwrap();
+    assert!(!optimized_json["contraction_order"].is_null());
+
+    let contracted = yao()
+        .args(["contract", "-", "--json"])
+        .write_stdin(optimized.stdout)
+        .output()
+        .expect("failed to run contract");
+    assert!(
+        contracted.status.success(),
+        "contract failed: {}",
+        String::from_utf8_lossy(&contracted.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&contracted.stdout).unwrap();
+    assert!((value["re"].as_f64().unwrap() - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-10);
+    assert!(value["im"].as_f64().unwrap().abs() < 1e-10);
+
+    let help = yao().arg("--help").output().expect("failed to show help");
+    let help = String::from_utf8(help.stdout).unwrap();
+    assert!(
+        help.contains(
+            "yao fromqsim circuit.txt --json | yao toeinsum - --mode overlap --json | yao optimize - --json | yao contract - --json"
+        ),
+        "top-level help is missing the qsim optimized-overlap pipeline"
+    );
+}
+
+#[test]
 fn test_pipeline_overlap() {
     let output = run_pipeline(&["--mode", "overlap"]);
     let val: serde_json::Value = serde_json::from_str(&output).unwrap();

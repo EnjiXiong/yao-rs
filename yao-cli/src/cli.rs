@@ -20,6 +20,7 @@ Pipeline (no intermediate files):
 
 Tensor network pipeline:
   yao toeinsum circuit.json --mode state | yao optimize - | yao contract -
+  yao fromqsim circuit.txt --json | yao toeinsum - --mode overlap --json | yao optimize - --json | yao contract - --json
 
 Use `yao <command> --help` for detailed usage of each command.
 

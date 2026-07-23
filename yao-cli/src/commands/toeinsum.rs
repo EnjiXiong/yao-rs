@@ -27,7 +27,9 @@ pub fn toeinsum(
             }
             TnMode::Overlap => {
                 let tn = yao_rs::circuit_to_overlap(&circuit);
-                TensorNetworkDto::from_pure(&tn)
+                let mut dto = TensorNetworkDto::from_pure(&tn);
+                dto.mode = "overlap".to_string();
+                dto
             }
             TnMode::State => {
                 let tn = yao_rs::circuit_to_einsum_with_boundary(&circuit, &[]);

@@ -229,11 +229,13 @@ fn parse_source_gate(
     text: &str,
     previous_cycle: Option<usize>,
 ) -> Result<SourceGate, QsimError> {
-    let mut fields = text.split_whitespace();
-    let cycle_text = fields.next().ok_or_else(|| QsimError::MalformedGate {
-        line,
-        text: text.to_string(),
-    })?;
+    let cycle_end = text
+        .find(char::is_whitespace)
+        .ok_or_else(|| QsimError::MalformedGate {
+            line,
+            text: text.to_string(),
+        })?;
+    let cycle_text = &text[..cycle_end];
     let cycle = cycle_text
         .parse::<usize>()
         .map_err(|_| QsimError::InvalidCycle {
@@ -250,24 +252,106 @@ fn parse_source_gate(
         });
     }
 
-    let name = fields
-        .next()
-        .ok_or_else(|| QsimError::MalformedGate {
+    let invocation = text[cycle_end..].trim_start();
+    if invocation.is_empty() {
+        return Err(QsimError::MalformedGate {
             line,
             text: text.to_string(),
-        })?
-        .to_string();
-    let expected = match name.as_str() {
-        "h" => 1,
-        "cx" => 2,
-        _ => return Err(QsimError::UnknownGate { line, name }),
+        });
+    }
+
+    let (name, angle_text, qubits_text) = if let Some(open) = invocation.find('(') {
+        let name = invocation[..open].trim();
+        if name.is_empty() || name.chars().any(char::is_whitespace) {
+            return Err(QsimError::MalformedGate {
+                line,
+                text: text.to_string(),
+            });
+        }
+        let after_open = &invocation[open + 1..];
+        let close = after_open
+            .find(')')
+            .ok_or_else(|| QsimError::MalformedGate {
+                line,
+                text: text.to_string(),
+            })?;
+        let angle_text = &after_open[..close];
+        let trailing = &after_open[close + 1..];
+        if (!trailing.is_empty() && !trailing.chars().next().is_some_and(char::is_whitespace))
+            || trailing.contains('(')
+            || trailing.contains(')')
+        {
+            return Err(QsimError::MalformedGate {
+                line,
+                text: text.to_string(),
+            });
+        }
+        (name, Some(angle_text), trailing.trim())
+    } else {
+        let gate_end = invocation
+            .find(char::is_whitespace)
+            .unwrap_or(invocation.len());
+        let name = &invocation[..gate_end];
+        let trailing = invocation[gate_end..].trim();
+        if name.contains(')') || trailing.contains('(') || trailing.contains(')') {
+            return Err(QsimError::MalformedGate {
+                line,
+                text: text.to_string(),
+            });
+        }
+        (name, None, trailing)
     };
-    let qubit_text: Vec<_> = fields.collect();
-    if qubit_text.len() != expected {
+
+    let (expected_angles, expected_qubits) = match name {
+        "h" | "t" | "x_1_2" | "y_1_2" | "hz_1_2" => (0, 1),
+        "rz" => (1, 1),
+        "fsim" => (2, 2),
+        "cx" | "cz" => (0, 2),
+        _ => {
+            return Err(QsimError::UnknownGate {
+                line,
+                name: name.to_string(),
+            });
+        }
+    };
+
+    let raw_angles = match angle_text {
+        Some(value) => value.split(',').map(str::trim).collect::<Vec<_>>(),
+        None => Vec::new(),
+    };
+    if raw_angles.len() != expected_angles
+        || (expected_angles == 0 && angle_text.is_some())
+        || (expected_angles > 0 && angle_text.is_none())
+        || raw_angles.iter().any(|value| value.is_empty())
+    {
+        return Err(QsimError::MalformedGate {
+            line,
+            text: text.to_string(),
+        });
+    }
+    let angles = raw_angles
+        .into_iter()
+        .map(|value| {
+            let angle = value.parse::<f64>().map_err(|_| QsimError::InvalidAngle {
+                line,
+                text: value.to_string(),
+            })?;
+            if !angle.is_finite() {
+                return Err(QsimError::NonFiniteAngle {
+                    line,
+                    text: value.to_string(),
+                });
+            }
+            Ok(angle)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let qubit_text: Vec<_> = qubits_text.split_whitespace().collect();
+    if qubit_text.len() != expected_qubits {
         return Err(QsimError::WrongArity {
             line,
-            name,
-            expected,
+            name: name.to_string(),
+            expected: expected_qubits,
             actual: qubit_text.len(),
         });
     }
@@ -280,7 +364,7 @@ fn parse_source_gate(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    if expected == 2 && source_qubits[0] == source_qubits[1] {
+    if expected_qubits == 2 && source_qubits[0] == source_qubits[1] {
         return Err(QsimError::DuplicateGateQubit {
             line,
             qubit: source_qubits[0],
@@ -290,8 +374,8 @@ fn parse_source_gate(
     Ok(SourceGate {
         line,
         cycle,
-        name,
-        angles: Vec::new(),
+        name: name.to_string(),
+        angles,
         source_qubits,
     })
 }
@@ -300,12 +384,6 @@ fn lower_gate(
     gate: &SourceGate,
     dense_labels: &BTreeMap<usize, usize>,
 ) -> Result<crate::circuit::CircuitElement, QsimError> {
-    if !gate.angles.is_empty() {
-        return Err(QsimError::MalformedGate {
-            line: gate.line,
-            text: gate.name.clone(),
-        });
-    }
     let dense: Vec<_> = gate
         .source_qubits
         .iter()
@@ -313,7 +391,17 @@ fn lower_gate(
         .collect();
     match gate.name.as_str() {
         "h" => Ok(put(vec![dense[0]], Gate::H)),
+        "t" => Ok(put(vec![dense[0]], Gate::T)),
+        "x_1_2" => Ok(put(vec![dense[0]], Gate::SqrtX)),
+        "y_1_2" => Ok(put(vec![dense[0]], Gate::SqrtY)),
+        "hz_1_2" => Ok(put(vec![dense[0]], Gate::SqrtW)),
+        "rz" => Ok(put(vec![dense[0]], Gate::Rz(gate.angles[0]))),
+        "fsim" => Ok(put(
+            vec![dense[0], dense[1]],
+            Gate::FSim(gate.angles[0], gate.angles[1]),
+        )),
         "cx" => Ok(control(vec![dense[0]], vec![dense[1]], Gate::X)),
+        "cz" => Ok(control(vec![dense[0]], vec![dense[1]], Gate::Z)),
         _ => Err(QsimError::UnknownGate {
             line: gate.line,
             name: gate.name.clone(),

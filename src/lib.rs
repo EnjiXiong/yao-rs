@@ -16,6 +16,7 @@ pub mod noise;
 pub mod operator;
 #[cfg(feature = "qasm")]
 pub mod qasm;
+pub mod qsim;
 pub mod register;
 pub mod svg;
 pub mod tensors;
@@ -40,5 +41,8 @@ pub use json::{circuit_from_json, circuit_to_json};
 pub use measure::{MeasureResult, PostProcess, measure_with_postprocess, probs};
 pub use noise::NoiseChannel;
 pub use operator::{Op, OperatorPolynomial, OperatorString, op_matrix};
+pub use qsim::{
+    ParsedQsimCircuit, QsimError, QsimSource, circuit_from_qsim_file, circuit_from_qsim_str,
+};
 pub use register::{ArrayReg, Register};
 pub use svg::to_svg;

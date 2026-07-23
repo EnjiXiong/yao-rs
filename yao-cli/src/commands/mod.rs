@@ -5,6 +5,7 @@ pub mod expect;
 pub mod fetch;
 #[cfg(feature = "qasm")]
 pub mod fromqasm;
+pub mod fromqsim;
 pub mod inspect;
 pub mod measure;
 #[cfg(feature = "omeinsum")]

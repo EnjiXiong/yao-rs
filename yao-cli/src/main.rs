@@ -41,6 +41,7 @@ fn main() -> anyhow::Result<()> {
             | Commands::Expect { .. }
             | Commands::Run { .. }
             | Commands::Toeinsum { .. }
+            | Commands::Fromqsim { .. }
             | Commands::Example { .. }
             | Commands::Fetch { .. }
     );
@@ -123,6 +124,7 @@ fn main() -> anyhow::Result<()> {
         Commands::Toeinsum { circuit, mode, op } => {
             commands::toeinsum::toeinsum(&circuit, mode, op.as_deref(), &out)
         }
+        Commands::Fromqsim { input } => commands::fromqsim::fromqsim(&input, &out),
         #[cfg(feature = "qasm")]
         Commands::Fromqasm { input } => commands::fromqasm::fromqasm(&input, &out),
         #[cfg(feature = "qasm")]

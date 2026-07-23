@@ -238,6 +238,17 @@ Examples:
         input: String,
     },
 
+    /// Convert qsim benchmark text to circuit JSON
+    #[command(after_help = "\
+Examples:
+  yao fromqsim circuit.txt
+  yao fromqsim circuit.txt --output circuit.json
+  yao fromqsim - | yao toeinsum - --mode overlap")]
+    Fromqsim {
+        /// qsim text file (use - for stdin)
+        input: String,
+    },
+
     /// Export circuit as OpenQASM 2.0
     #[cfg(feature = "qasm")]
     #[command(after_help = "\

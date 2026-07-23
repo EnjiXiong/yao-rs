@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+const SPARSE_QSIM: &[u8] = b"2\n0 h 3\n1 cx 3 9\n";
+
 fn temp_path(prefix: &str, extension: &str) -> PathBuf {
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -25,6 +27,10 @@ fn write_bell_circuit(path: &Path) {
 }"#,
     )
     .unwrap();
+}
+
+fn write_sparse_qsim(path: &Path) {
+    fs::write(path, SPARSE_QSIM).unwrap();
 }
 
 fn run_yao(args: &[&str]) -> Output {
@@ -206,6 +212,48 @@ fn cli_example_pages() -> [(
             "YAO_ARTIFACT_DIR=docs/src/examples/generated YAO_BIN=target/debug/yao bash examples/cli/qcbm_static.sh 2",
         ),
     ]
+}
+
+#[test]
+fn fromqsim_file_emits_circuit_with_source_metadata() {
+    let qsim_path = temp_path("yao-qsim-sparse", "txt");
+    write_sparse_qsim(&qsim_path);
+
+    let output = run_yao(&["fromqsim", qsim_path.to_str().unwrap(), "--json"]);
+
+    assert!(output.status.success(), "{output:?}");
+    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["num_qubits"], 2);
+    assert_eq!(json["source"]["format"], "qsim-text-v1");
+    assert_eq!(json["source"]["header_num_qubits"], 2);
+    assert_eq!(json["source"]["qubit_labels"], serde_json::json!([3, 9]));
+    assert_eq!(json["source"]["max_cycle"], 1);
+    assert_eq!(json["source"]["gate_count"], 2);
+
+    let _ = fs::remove_file(qsim_path);
+}
+
+#[test]
+fn fromqsim_stdin_emits_the_same_source_metadata() {
+    let output = run_yao_with_stdin(&["fromqsim", "-", "--json"], SPARSE_QSIM);
+
+    assert!(output.status.success(), "{output:?}");
+    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["num_qubits"], 2);
+    assert_eq!(json["source"]["format"], "qsim-text-v1");
+    assert_eq!(json["source"]["qubit_labels"], serde_json::json!([3, 9]));
+    assert_eq!(json["source"]["gate_count"], 2);
+}
+
+#[test]
+fn fromqsim_source_metadata_is_backward_compatible_with_circuit_reader() {
+    let output = run_yao_with_stdin(&["fromqsim", "-", "--json"], SPARSE_QSIM);
+
+    assert!(output.status.success(), "{output:?}");
+    let json = String::from_utf8(output.stdout).unwrap();
+    let circuit = yao_rs::circuit_from_json(&json).unwrap();
+    assert_eq!(circuit.nbits, 2);
+    assert_eq!(circuit.elements.len(), 2);
 }
 
 #[test]
